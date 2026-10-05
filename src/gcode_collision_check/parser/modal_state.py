@@ -76,9 +76,9 @@ class ModalState:
             self.distance_mode = "G91"
         elif code in _PLANE_CODES:
             self.plane = f"G{code}"
-        elif code == 20:
+        elif code in (20, 700):  # G700: Siemens inch
             self.units = "G20"
-        elif code == 21:
+        elif code in (21, 710):  # G710: Siemens metric
             self.units = "G21"
         elif code == 43:
             self._apply_tlc(words, tool_table)

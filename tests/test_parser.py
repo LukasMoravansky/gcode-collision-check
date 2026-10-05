@@ -1,10 +1,13 @@
 import math
 
+import pytest
+
 from gcode_collision_check.parser.arc_linearizer import (
     GCodeSegment,
     expand_canned_cycle,
     linearize_arc,
 )
+from gcode_collision_check.parser.gcode_parser import parse_program, parse_siemens_cycle
 from gcode_collision_check.parser.modal_state import GCodeWord, ModalState, Vector3
 
 
@@ -313,3 +316,70 @@ def test_g84_tap_simplified_to_drill_motion():
     )
     segments = expand_canned_cycle(segment)
     assert [s.motion_mode for s in segments] == ["G0", "G1", "G0"]
+
+
+# --- Siemens drilling cycles -------------------------------------------------
+
+_SIEMENS_DRILL_PROGRAM = """\
+N10 G17 G710 G90
+N20 G0 X4 Y-46
+N30 G0 Z6
+N40 MCALL CYCLE83(1, 0, 1, -5, , -1, , 0, 0, 0, 1, 1, , 1, 0, 0, 0, 0, 0, 1001110)
+N50 X4 Y-46
+N60 X46
+N70 MCALL
+N80 G0 Z120
+N90 X200 Y120
+"""
+
+
+def _feeds(segments):
+    return [s for s in segments if s.motion_mode == "G1"]
+
+
+def test_parse_siemens_cycle_params():
+    cycle = parse_siemens_cycle("CYCLE83", "1, 0, 1, -5, , -1", line_no=1)
+    assert (cycle.retract_z, cycle.approach_z, cycle.depth_z) == (1.0, 1.0, -5.0)
+
+
+def test_parse_siemens_cycle_relative_depth_dpr():
+    cycle = parse_siemens_cycle("CYCLE81", "10, 0, 2, , 8", line_no=1)
+    assert cycle.depth_z == -8.0
+    assert cycle.approach_z == 2.0
+
+
+def test_parse_siemens_cycle_unknown_raises():
+    with pytest.raises(ValueError, match="CYCLE84"):
+        parse_siemens_cycle("CYCLE84", "1, 0, 1, -5", line_no=7)
+
+
+def test_mcall_drills_at_every_position_until_cancelled():
+    segments = parse_program(_SIEMENS_DRILL_PROGRAM)
+    feeds = _feeds(segments)
+    assert [(f.end.x, f.end.y, f.end.z) for f in feeds] == [(4, -46, -5), (46, -46, -5)]
+    assert all(f.start.z == 1.0 for f in feeds)  # feed starts at RFP + SDIS
+
+
+def test_mcall_line_alone_does_not_drill():
+    segments = parse_program("G0 X0 Y0 Z10\nMCALL CYCLE81(5, 0, 1, -3)\n")
+    assert _feeds(segments) == []
+
+
+def test_one_shot_cycle_drills_at_current_position():
+    segments = parse_program("G0 X10 Y20 Z10\nCYCLE81(5, 0, 1, -3)\n")
+    feeds = _feeds(segments)
+    assert [(f.end.x, f.end.y, f.end.z) for f in feeds] == [(10, 20, -3)]
+    assert segments[-1].end.z == 5.0  # retract to RTP
+
+
+def test_axis_only_line_continues_modal_rapid():
+    segments = parse_program(_SIEMENS_DRILL_PROGRAM)
+    last = segments[-1]
+    assert last.motion_mode == "G0"
+    assert (last.end.x, last.end.y, last.end.z) == (200, 120, 120)
+
+
+def test_g710_is_metric_g700_is_inch():
+    segments = parse_program("G700 G0 X1\nG710 G0 X1\n")
+    assert segments[0].end.x == pytest.approx(25.4)
+    assert segments[1].end.x == 1.0

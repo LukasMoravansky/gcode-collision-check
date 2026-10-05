@@ -36,7 +36,7 @@ def _rotation_matrix(program_rotation: tuple[float, float, float] | None) -> np.
 
 def verify(
     program_path: str,
-    scene_stls: dict[str, str],
+    scene_stls: dict[str, str | trimesh.Trimesh],
     tool_config: ToolConfig,
     wcs_offsets: dict[str, tuple[float, float, float]] | None = None,
     z_margin: float = 1.0,
@@ -65,7 +65,7 @@ def verify(
 
 def verify_with_scene(
     program_path: str,
-    scene_stls: dict[str, str],
+    scene_stls: dict[str, str | trimesh.Trimesh],
     tool_config: ToolConfig,
     wcs_offsets: dict[str, tuple[float, float, float]] | None = None,
     z_margin: float = 1.0,
@@ -82,7 +82,7 @@ def verify_with_scene(
 
 def _run(
     program_path: str,
-    scene_stls: dict[str, str],
+    scene_stls: dict[str, str | trimesh.Trimesh],
     tool_config: ToolConfig,
     wcs_offsets: dict[str, tuple[float, float, float]] | None,
     z_margin: float,
@@ -103,7 +103,7 @@ def _run(
     scene = CollisionScene()
     scene_meshes: dict[str, trimesh.Trimesh] = {}
     for name, path in scene_stls.items():
-        mesh = trimesh.load(path, force="mesh")
+        mesh = path if isinstance(path, trimesh.Trimesh) else trimesh.load(path, force="mesh")
         scene.add_obstacle(name, mesh)
         scene_meshes[name] = mesh
     scene.set_tool(tool_parts)

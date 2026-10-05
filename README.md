@@ -82,10 +82,21 @@ retract always targets the R-plane, G98/G99 not distinguished)
 - `M6 Tn` — tool change
 - `M30`/`M2` — program end
 - `(...)` and `;...` comments, `N`-numbers, `%` program delimiters
+- Axis-only lines (e.g. `X10 Y5`) continue the active `G0`/`G1`
+
+Siemens Sinumerik subset:
+
+- `CYCLE81`/`CYCLE82`/`CYCLE83` drilling, one-shot or modal via `MCALL`
+(drilled at every following position until a bare `MCALL`). Modeled as
+rapid to RFP+SDIS, feed to DP, rapid to RTP; CYCLE83 pecks stay inside the
+bore and aren't expanded. Any other `CYCLEnnn` under `MCALL` is an error.
+- `G700`/`G710` — inch / mm
+- `WORKPIECE(..., "BOX", ...)` — read as the stock size for `--auto-clamp`
+- `MSG(...)`, `G64`, `G94`, `D` — parsed, ignored
 
 Not supported: macro variables (`#100...`), subprograms (`M98`/`M99`,
-`O`-calls), Siemens/Heidenhain conversational syntax, parametric
-programming, 4th/5th axis (A/B/C).
+`O`-calls), other Siemens cycles and R-parameters, Heidenhain
+conversational syntax, parametric programming, 4th/5th axis (A/B/C).
 
 ## Tool configuration
 
@@ -155,6 +166,20 @@ gcode-collision-check verify program.nc --scene vise.stl \
 ```
 
 If `--origin-rotation` isn't given, behavior is unchanged (no rotation).
+
+### Auto-clamp (Siemens WORKPIECE)
+
+```
+gcode-collision-check verify program.mpf --auto-clamp --clamp-protrusion 2
+```
+
+`--auto-clamp` reads the stock box from the program's `WORKPIECE(...)` line,
+generates a vise whose opening equals the stock's X size, centers the stock
+between the jaws with its top `--clamp-protrusion` mm (default 2) above them,
+and sets the program origin to match. The jaws are reported separately
+(`vise_jaw_left`, `vise_jaw_right`, `vise_base`). Extra `--scene` STLs are
+added on top; `--origin` / `--wcs-offset` can't be combined with it. The stock
+is always clamped across its X size.
 
 ## Visualizing a result
 

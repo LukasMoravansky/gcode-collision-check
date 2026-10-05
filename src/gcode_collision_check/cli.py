@@ -7,8 +7,10 @@ import numpy as np
 
 from gcode_collision_check import visualize
 from gcode_collision_check.collision import checker
+from gcode_collision_check.parser.gcode_parser import parse_workpiece
 from gcode_collision_check.tool.profiles import get_profile
 from gcode_collision_check.types import ToolConfig
+from gcode_collision_check.vise import auto_clamp
 
 
 def _build_tool_config(
@@ -69,6 +71,33 @@ def _resolve_origin(origin, wcs_offset):
         return None, _parse_xyz(origin, "--origin")
     offset = _parse_xyz(wcs_offset if wcs_offset is not None else "0,0,0", "--wcs-offset")
     return {"G54": offset}, None
+
+
+def _resolve_scene(gcode_path, scene, origin, wcs_offset, auto_clamp_enabled, clamp_protrusion, quiet):
+    """Return (scene_stls, wcs_offsets, program_origin), generating the vise for --auto-clamp."""
+    scene_stls = {Path(p).stem: p for p in scene}
+    if not auto_clamp_enabled:
+        return (scene_stls, *_resolve_origin(origin, wcs_offset))
+
+    if origin is not None or wcs_offset is not None:
+        raise click.BadParameter(
+            "--auto-clamp computes the origin itself; drop --origin / --wcs-offset."
+        )
+    stock = parse_workpiece(Path(gcode_path).read_text(encoding="utf-8"))
+    if stock is None:
+        raise click.UsageError(
+            "--auto-clamp needs the stock size from a Siemens WORKPIECE(...,\"BOX\",...) line; "
+            "none found in the program. Use --scene and --origin instead."
+        )
+    setup = auto_clamp(stock, protrusion=clamp_protrusion)
+    if not quiet:
+        x, y, z = setup.program_origin
+        click.echo(
+            f"AUTO-CLAMP: stock {stock.x_max - stock.x_min:g} x {stock.y_max - stock.y_min:g} x "
+            f"{stock.z_max - stock.z_min:g} mm, vise opening {setup.opening:g} mm, "
+            f"top {clamp_protrusion:g} mm above jaws, origin {x:g},{y:g},{z:g}"
+        )
+    return {**setup.parts, **scene_stls}, None, setup.program_origin
 
 
 def _print_summary(result):
@@ -193,6 +222,13 @@ def main():
         "(CSN ISO 841: A/B/C around X/Y/Z, right-hand rule)"
     ),
 )
+@click.option(
+    "--auto-clamp",
+    "auto_clamp_enabled",
+    is_flag=True,
+    help="Read the stock from WORKPIECE(...), clamp it centered in a generated vise sized to its X width",
+)
+@click.option("--clamp-protrusion", default=2.0, type=float, help="With --auto-clamp: stock top above the jaws, mm")
 @click.option("--output", default=None, help="JSON report output path")
 @click.option("--quiet", is_flag=True)
 def verify(
@@ -210,10 +246,12 @@ def verify(
     wcs_offset,
     origin,
     origin_rotation,
+    auto_clamp_enabled,
+    clamp_protrusion,
     output,
     quiet,
 ):
-    """Check GCODE_PATH for collisions against one or more --scene STL files."""
+    """Check GCODE_PATH for collisions against --scene STL files and/or an --auto-clamp vise."""
     tool_config = _build_tool_config(
         tool_preset,
         tool_diameter,
@@ -226,8 +264,9 @@ def verify(
         tool_corner_radius,
     )
 
-    scene_stls = {Path(p).stem: p for p in scene}
-    wcs_offsets, program_origin = _resolve_origin(origin, wcs_offset)
+    scene_stls, wcs_offsets, program_origin = _resolve_scene(
+        gcode_path, scene, origin, wcs_offset, auto_clamp_enabled, clamp_protrusion, quiet
+    )
     program_rotation = _parse_abc(origin_rotation, "--origin-rotation") if origin_rotation is not None else None
 
     result = checker.verify(
@@ -274,6 +313,13 @@ def verify(
         "(CSN ISO 841: A/B/C around X/Y/Z, right-hand rule)"
     ),
 )
+@click.option(
+    "--auto-clamp",
+    "auto_clamp_enabled",
+    is_flag=True,
+    help="Read the stock from WORKPIECE(...), clamp it centered in a generated vise sized to its X width",
+)
+@click.option("--clamp-protrusion", default=2.0, type=float, help="With --auto-clamp: stock top above the jaws, mm")
 @click.option("--output-dir", default=None, type=click.Path(file_okay=False), help="Directory to save GLB/HTML into (default: temp dir)")
 @click.option("--no-open", is_flag=True, help="Generate the files but do not open a browser")
 def visualize_cmd(
@@ -291,6 +337,8 @@ def visualize_cmd(
     wcs_offset,
     origin,
     origin_rotation,
+    auto_clamp_enabled,
+    clamp_protrusion,
     output_dir,
     no_open,
 ):
@@ -307,8 +355,9 @@ def visualize_cmd(
         tool_corner_radius,
     )
 
-    scene_stls = {Path(p).stem: p for p in scene}
-    wcs_offsets, program_origin = _resolve_origin(origin, wcs_offset)
+    scene_stls, wcs_offsets, program_origin = _resolve_scene(
+        gcode_path, scene, origin, wcs_offset, auto_clamp_enabled, clamp_protrusion, quiet=False
+    )
     program_rotation = _parse_abc(origin_rotation, "--origin-rotation") if origin_rotation is not None else None
 
     result, scene_meshes, tool_parts, toolpath_points = checker.verify_with_scene(

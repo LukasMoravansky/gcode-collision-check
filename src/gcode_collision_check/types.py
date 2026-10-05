@@ -32,6 +32,18 @@ class ToolConfig:
 
 
 @dataclass
+class StockBox:
+    """Raw stock as an axis-aligned box, in program coordinates (mm)."""
+
+    x_min: float
+    x_max: float
+    y_min: float
+    y_max: float
+    z_min: float
+    z_max: float
+
+
+@dataclass
 class CollisionEvent:
     """A collision detected at one sample along the tool path."""
 
