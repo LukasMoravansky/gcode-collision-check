@@ -167,19 +167,57 @@ gcode-collision-check verify program.nc --scene vise.stl \
 
 If `--origin-rotation` isn't given, behavior is unchanged (no rotation).
 
-### Auto-clamp (Siemens WORKPIECE)
+### Auto-clamp (stock size from the program)
+
+Siemens programs usually declare the raw stock in a `WORKPIECE` line, e.g.
 
 ```
-gcode-collision-check verify program.mpf --auto-clamp --clamp-protrusion 2
+N14 WORKPIECE(,"",,"BOX",112,0,-6,,50,0,0,-70)
 ```
 
-`--auto-clamp` reads the stock box from the program's `WORKPIECE(...)` line,
-generates a vise whose opening equals the stock's X size, centers the stock
-between the jaws with its top `--clamp-protrusion` mm (default 2) above them,
-and sets the program origin to match. The jaws are reported separately
-(`vise_jaw_left`, `vise_jaw_right`, `vise_base`). Extra `--scene` STLs are
-added on top; `--origin` / `--wcs-offset` can't be combined with it. The stock
-is always clamped across its X size.
+which is a 50 × 70 × 6 mm box spanning X 0..50, Y −70..0, Z −6..0 in program
+coordinates. With `--auto-clamp` you don't need a vise STL or an `--origin`:
+the tool builds a vise around that stock and places the program for you.
+
+```
+gcode-collision-check verify program.mpf --auto-clamp --tool-diameter 3
+```
+
+```
+AUTO-CLAMP: stock 50 x 70 x 6 mm, vise opening 50 mm, top 2 mm above jaws, origin -25,35,2
+RESULT: SAFE   no collisions detected
+        checked 3630 segments, 21998 samples, 0.61 s
+```
+
+What it does:
+
+- generates a generic vise (two jaws + base) whose opening equals the
+  stock's X size — the stock is always clamped across X;
+- centers the stock between the jaws in X and Y;
+- raises the stock so its top sits `--clamp-protrusion` mm above the jaw
+  tops (default `2`);
+- computes the program origin from that, and prints it on the `AUTO-CLAMP`
+  line — reuse it as `--origin` if you later switch to your own vise STL.
+
+Each vise part is a separate obstacle, so collisions name the one that was
+hit: `vise_jaw_left`, `vise_jaw_right`, or `vise_base`.
+
+Rules:
+
+- works with `verify` and `visualize`;
+- extra `--scene` STLs (e.g. the machine table) are added alongside the
+  generated vise;
+- `--origin` and `--wcs-offset` can't be combined with it (the origin is
+  computed); `--origin-rotation` still applies;
+- if the program has no `WORKPIECE(..., "BOX", ...)` line (e.g. any
+  Fanuc-style program), the command stops with an error — use `--scene`
+  and `--origin` instead.
+
+To get the same generic vise as an STL with a custom opening:
+
+```
+python examples/generate_vise.py --opening 50 --output vise_50.stl
+```
 
 ## Visualizing a result
 
@@ -200,7 +238,7 @@ Above: a close-up of the interactive view at the collision point — the tool
 body up against the vise, with the drilling toolpath traced in yellow.
 
 It takes the same `--tool-*`/`--tool-preset`/`--wcs-offset`/`--origin`/
-`--origin-rotation` options as `verify`, plus:
+`--origin-rotation`/`--auto-clamp` options as `verify`, plus:
 
 - `--output-dir PATH` — save the GLB/HTML into `PATH` instead of a temp
 directory (useful if you want to keep or share the files)
@@ -216,7 +254,10 @@ use Chrome or Firefox if the view stays blank.
 - Point sampling, not continuous collision detection (thin obstacles smaller
 than the sampling step may be missed)
 - 3-axis only (no A/B/C rotary axes yet)
-- Fanuc-style G-code only (no Siemens/Heidenhain conversational)
+- Fanuc-style G-code plus a Siemens drilling subset (no other Siemens
+cycles, no Heidenhain conversational)
+- `--auto-clamp` uses a generic box vise and always clamps across the
+stock's X size
 - Tool is modeled as cylinders (+ hemisphere/torus for ball/bull), not
 actual flute geometry
 - No material removal — checks against the static stock shape, not what's
