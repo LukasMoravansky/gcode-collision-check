@@ -202,6 +202,25 @@ What it does:
 Each vise part is a separate obstacle, so collisions name the one that was
 hit: `vise_jaw_left`, `vise_jaw_right`, or `vise_base`.
 
+To clamp into a real vise instead of the generated one, add its two STLs
+(body with the fixed jaw + movable jaw, sharing one origin). The jaw is slid
+open to the stock's X size and the stock is centered between the jaws:
+
+```
+gcode-collision-check verify examples/mira/1012.mpf --auto-clamp \
+  --vise-base examples/mira/sverak_base.stl --vise-jaw examples/mira/sverak_clamp.stl \
+  --tool-diameter 3 --tool-shank-diameter 3
+```
+
+```
+AUTO-CLAMP: jaw opened to part width 50 mm, stock centered between jaws, origin -76.675,35,45.5
+RESULT: SAFE   no collisions detected
+```
+
+The jaw positions are measured for `examples/mira` (fixed jaw face X −76.675,
+movable jaw face X −26.675, jaw tops Z 43.5, maximum opening 70 mm); a wider
+stock is rejected.
+
 Rules:
 
 - works with `verify` and `visualize`;
@@ -256,8 +275,9 @@ than the sampling step may be missed)
 - 3-axis only (no A/B/C rotary axes yet)
 - Fanuc-style G-code plus a Siemens drilling subset (no other Siemens
 cycles, no Heidenhain conversational)
-- `--auto-clamp` uses a generic box vise and always clamps across the
-stock's X size
+- `--auto-clamp` always clamps across the stock's X size; with
+`--vise-base`/`--vise-jaw` the jaw positions are hard-coded for the
+`examples/mira` vise
 - Tool is modeled as cylinders (+ hemisphere/torus for ball/bull), not
 actual flute geometry
 - No material removal — checks against the static stock shape, not what's
