@@ -85,3 +85,38 @@ def auto_clamp(stock: StockBox, protrusion: float = 2.0) -> ClampSetup:
         protrusion - stock.z_max,
     )
     return ClampSetup(parts, origin, opening)
+
+
+# Measured on examples/mira/sverak_base.stl + sverak_clamp.stl, loaded at their shared origin.
+STL_VISE_FIXED_FACE_X = 16.325  # clamping face of the fixed jaw (faces -X)
+STL_VISE_JAW_FACE_X = -3.675  # clamping face of the movable jaw (faces +X)
+STL_VISE_JAW_TOP_Z = 43.5  # top of the movable jaw
+STL_VISE_DEFAULT_OPENING = STL_VISE_FIXED_FACE_X - STL_VISE_JAW_FACE_X
+
+
+def clamp_stl_vise(
+    base_path: str,
+    jaw_path: str,
+    width: float,
+    default_opening: float = STL_VISE_DEFAULT_OPENING,
+) -> dict[str, trimesh.Trimesh]:
+    """Load a two-part STL vise and slide the movable jaw so the gap equals ``width``.
+
+    Both STLs share one origin and model the vise ``default_opening`` mm open;
+    the movable jaw sits on the -X side of the fixed one, so opening wider moves it in -X.
+    """
+    if width <= 0:
+        raise ValueError(f"part width must be positive (got {width})")
+    base = trimesh.load(base_path, force="mesh")
+    jaw = trimesh.load(jaw_path, force="mesh")
+    jaw.apply_translation([default_opening - width, 0, 0])
+    return {"vise_base": base, "vise_jaw": jaw}
+
+
+def stl_vise_origin(stock: StockBox, protrusion: float = 2.0) -> tuple[float, float, float]:
+    """Program origin that puts ``stock`` against the fixed jaw, centered in Y, top above the jaws."""
+    return (
+        STL_VISE_FIXED_FACE_X - stock.x_max,
+        -(stock.y_min + stock.y_max) / 2,
+        STL_VISE_JAW_TOP_Z + protrusion - stock.z_max,
+    )

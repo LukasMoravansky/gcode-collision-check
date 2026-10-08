@@ -10,7 +10,7 @@ from gcode_collision_check.collision import checker
 from gcode_collision_check.parser.gcode_parser import parse_workpiece
 from gcode_collision_check.tool.profiles import get_profile
 from gcode_collision_check.types import ToolConfig
-from gcode_collision_check.vise import auto_clamp
+from gcode_collision_check.vise import auto_clamp, clamp_stl_vise, stl_vise_origin
 
 
 def _build_tool_config(
@@ -73,11 +73,54 @@ def _resolve_origin(origin, wcs_offset):
     return {"G54": offset}, None
 
 
-def _resolve_scene(gcode_path, scene, origin, wcs_offset, auto_clamp_enabled, clamp_protrusion, quiet):
+def _resolve_stl_vise(gcode_path, vise_base, vise_jaw, part_width, clamp_protrusion, quiet):
+    """Return (parts, origin) for --vise-base/--vise-jaw; origin is None without a WORKPIECE."""
+    if vise_base is None and vise_jaw is None:
+        return {}, None
+    if vise_base is None or vise_jaw is None:
+        raise click.BadParameter("--vise-base and --vise-jaw must be given together.")
+    stock = parse_workpiece(Path(gcode_path).read_text(encoding="utf-8"))
+    if part_width is None:
+        if stock is None:
+            raise click.UsageError(
+                "--vise-base/--vise-jaw need the part width: pass --part-width or add a "
+                "Siemens WORKPIECE(...,\"BOX\",...) line to the program."
+            )
+        part_width = stock.x_max - stock.x_min
+    origin = stl_vise_origin(stock, clamp_protrusion) if stock is not None else None
+    if not quiet:
+        msg = f"VISE: jaw opened to part width {part_width:g} mm"
+        if origin is not None:
+            msg += f", stock against fixed jaw, origin {origin[0]:g},{origin[1]:g},{origin[2]:g}"
+        click.echo(msg)
+    return clamp_stl_vise(vise_base, vise_jaw, part_width), origin
+
+
+def _resolve_scene(
+    gcode_path,
+    scene,
+    origin,
+    wcs_offset,
+    auto_clamp_enabled,
+    clamp_protrusion,
+    quiet,
+    vise_base=None,
+    vise_jaw=None,
+    part_width=None,
+):
     """Return (scene_stls, wcs_offsets, program_origin), generating the vise for --auto-clamp."""
     scene_stls = {Path(p).stem: p for p in scene}
     if not auto_clamp_enabled:
+        vise_parts, vise_origin = _resolve_stl_vise(
+            gcode_path, vise_base, vise_jaw, part_width, clamp_protrusion, quiet
+        )
+        scene_stls = {**vise_parts, **scene_stls}
+        if vise_origin is not None and origin is None and wcs_offset is None:
+            return scene_stls, None, vise_origin
         return (scene_stls, *_resolve_origin(origin, wcs_offset))
+
+    if vise_base is not None or vise_jaw is not None:
+        raise click.BadParameter("--auto-clamp generates its own vise; drop --vise-base / --vise-jaw.")
 
     if origin is not None or wcs_offset is not None:
         raise click.BadParameter(
@@ -228,7 +271,10 @@ def main():
     is_flag=True,
     help="Read the stock from WORKPIECE(...), clamp it centered in a generated vise sized to its X width",
 )
-@click.option("--clamp-protrusion", default=2.0, type=float, help="With --auto-clamp: stock top above the jaws, mm")
+@click.option("--clamp-protrusion", default=2.0, type=float, help="With --auto-clamp or --vise-base: stock top above the jaws, mm")
+@click.option("--vise-base", default=None, type=click.Path(exists=True, dir_okay=False), help="STL of the vise body with the fixed jaw")
+@click.option("--vise-jaw", default=None, type=click.Path(exists=True, dir_okay=False), help="STL of the movable jaw (same origin as --vise-base)")
+@click.option("--part-width", default=None, type=float, help="With --vise-base/--vise-jaw: jaw opening in mm (default: X size from WORKPIECE)")
 @click.option("--output", default=None, help="JSON report output path")
 @click.option("--quiet", is_flag=True)
 def verify(
@@ -248,6 +294,9 @@ def verify(
     origin_rotation,
     auto_clamp_enabled,
     clamp_protrusion,
+    vise_base,
+    vise_jaw,
+    part_width,
     output,
     quiet,
 ):
@@ -265,7 +314,8 @@ def verify(
     )
 
     scene_stls, wcs_offsets, program_origin = _resolve_scene(
-        gcode_path, scene, origin, wcs_offset, auto_clamp_enabled, clamp_protrusion, quiet
+        gcode_path, scene, origin, wcs_offset, auto_clamp_enabled, clamp_protrusion, quiet,
+        vise_base, vise_jaw, part_width,
     )
     program_rotation = _parse_abc(origin_rotation, "--origin-rotation") if origin_rotation is not None else None
 
@@ -319,7 +369,10 @@ def verify(
     is_flag=True,
     help="Read the stock from WORKPIECE(...), clamp it centered in a generated vise sized to its X width",
 )
-@click.option("--clamp-protrusion", default=2.0, type=float, help="With --auto-clamp: stock top above the jaws, mm")
+@click.option("--clamp-protrusion", default=2.0, type=float, help="With --auto-clamp or --vise-base: stock top above the jaws, mm")
+@click.option("--vise-base", default=None, type=click.Path(exists=True, dir_okay=False), help="STL of the vise body with the fixed jaw")
+@click.option("--vise-jaw", default=None, type=click.Path(exists=True, dir_okay=False), help="STL of the movable jaw (same origin as --vise-base)")
+@click.option("--part-width", default=None, type=float, help="With --vise-base/--vise-jaw: jaw opening in mm (default: X size from WORKPIECE)")
 @click.option("--output-dir", default=None, type=click.Path(file_okay=False), help="Directory to save GLB/HTML into (default: temp dir)")
 @click.option("--no-open", is_flag=True, help="Generate the files but do not open a browser")
 def visualize_cmd(
@@ -339,6 +392,9 @@ def visualize_cmd(
     origin_rotation,
     auto_clamp_enabled,
     clamp_protrusion,
+    vise_base,
+    vise_jaw,
+    part_width,
     output_dir,
     no_open,
 ):
@@ -356,7 +412,8 @@ def visualize_cmd(
     )
 
     scene_stls, wcs_offsets, program_origin = _resolve_scene(
-        gcode_path, scene, origin, wcs_offset, auto_clamp_enabled, clamp_protrusion, quiet=False
+        gcode_path, scene, origin, wcs_offset, auto_clamp_enabled, clamp_protrusion, False,
+        vise_base, vise_jaw, part_width,
     )
     program_rotation = _parse_abc(origin_rotation, "--origin-rotation") if origin_rotation is not None else None
 

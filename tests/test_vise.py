@@ -78,3 +78,64 @@ def test_cli_auto_clamp_without_workpiece_errors(tmp_path):
     result = CliRunner().invoke(main, ["verify", str(path), "--auto-clamp"])
     assert result.exit_code != 0
     assert "WORKPIECE" in result.output
+
+
+def _write_box_stl(path, x_min, x_max):
+    import trimesh
+
+    box = trimesh.creation.box(extents=(x_max - x_min, 20, 20))
+    box.apply_translation([(x_min + x_max) / 2, 0, 0])
+    box.export(path)
+    return str(path)
+
+
+def test_stl_vise_jaw_slides_to_part_width(tmp_path):
+    from gcode_collision_check.vise import clamp_stl_vise
+
+    base = _write_box_stl(tmp_path / "base.stl", 50, 60)  # fixed jaw face at X=50
+    jaw = _write_box_stl(tmp_path / "jaw.stl", -10, 0)  # movable jaw face at X=0
+    parts = clamp_stl_vise(base, jaw, width=70, default_opening=50)
+    assert set(parts) == {"vise_base", "vise_jaw"}
+    assert parts["vise_base"].bounds[0][0] == pytest.approx(50)
+    assert parts["vise_jaw"].bounds[1][0] == pytest.approx(-20)  # gap 50 - (-20) = 70
+
+
+def test_stl_vise_default_width_keeps_jaw(tmp_path):
+    from gcode_collision_check.vise import clamp_stl_vise
+
+    jaw = _write_box_stl(tmp_path / "jaw.stl", -10, 0)
+    parts = clamp_stl_vise(_write_box_stl(tmp_path / "base.stl", 50, 60), jaw, width=50, default_opening=50)
+    assert parts["vise_jaw"].bounds[1][0] == pytest.approx(0)
+
+
+def test_cli_vise_width_from_workpiece(tmp_path):
+    base = _write_box_stl(tmp_path / "base.stl", 50, 60)
+    jaw = _write_box_stl(tmp_path / "jaw.stl", -10, 0)
+    nc = tmp_path / "p.mpf"
+    nc.write_text(_HEADER.replace(",50,0,0,-70)", ",80,0,0,-70)") + "N16 M30\n")
+    result = CliRunner().invoke(
+        main, ["verify", str(nc), "--vise-base", base, "--vise-jaw", jaw, "--origin", "0,0,100"]
+    )
+    assert "jaw opened to part width 80 mm" in result.output
+
+
+def test_cli_vise_needs_both_parts(tmp_path):
+    nc = tmp_path / "p.mpf"
+    nc.write_text(_HEADER + "N16 M30\n")
+    base = _write_box_stl(tmp_path / "base.stl", 50, 60)
+    result = CliRunner().invoke(main, ["verify", str(nc), "--vise-base", base])
+    assert result.exit_code != 0
+    assert "must be given together" in result.output
+
+
+def test_stl_vise_origin_puts_stock_against_fixed_jaw():
+    from gcode_collision_check.vise import (
+        STL_VISE_FIXED_FACE_X,
+        STL_VISE_JAW_TOP_Z,
+        stl_vise_origin,
+    )
+
+    x, y, z = stl_vise_origin(StockBox(0, 50, -70, 0, -6, 0), protrusion=2)
+    assert x + 50 == pytest.approx(STL_VISE_FIXED_FACE_X)  # stock x_max on the fixed jaw face
+    assert y == pytest.approx(35)  # stock centered on Y=0
+    assert z == pytest.approx(STL_VISE_JAW_TOP_Z + 2)  # stock top 2 mm above the jaws
